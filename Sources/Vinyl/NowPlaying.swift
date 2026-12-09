@@ -763,6 +763,8 @@ final class NowPlaying {
                 artwork: Artwork(image: image), playURL: nil, playedAt: Date().addingTimeInterval(Double(-240 * (index + 1))))
         }
         model.isPlaying = playing
+        model.activeSource = .system
+        model.canSeek = true
         model.position = 70
         model.positionDate = Date()
         return model
