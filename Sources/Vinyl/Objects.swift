@@ -194,11 +194,10 @@ private struct Ledge: View {
     }
 }
 
-/// The last few records, piled on the desk with the most recent on top.
+/// The current sleeve sits on top of the recently played records.
 struct RecordPile: View {
     let recent: [RecentTrack]
-    /// Shown alone when nothing has been played yet.
-    let fallback: Artwork
+    let currentArtwork: Artwork
     var hovered = false
 
     static let size = CGSize(width: 440, height: 230)
@@ -211,7 +210,10 @@ struct RecordPile: View {
     ]
 
     var body: some View {
-        let sleeves: [Artwork?] = recent.isEmpty ? [nil, nil, fallback] : recent.prefix(5).map(\.artwork).reversed()
+        let previousSleeves: [Artwork?] = recent.isEmpty
+            ? [nil, nil]
+            : recent.prefix(Self.layout.count - 1).reversed().map(\.artwork)
+        let sleeves = previousSleeves + [currentArtwork]
         let start = Self.layout.count - sleeves.count
         ZStack {
             Rectangle()
@@ -245,6 +247,8 @@ struct RecordPile: View {
             Group {
                 if let art {
                     ArtPrint(art: art, size: 318, gloss: 0.16)
+                        .id(art.id)
+                        .transition(.opacity)
                 } else {
                     Rectangle().fill(Color(hex: blank)).frame(width: 318, height: 318)
                 }
