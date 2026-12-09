@@ -234,7 +234,7 @@ private struct StatusPill: View {
     }
 
     private var statusText: String {
-        guard nowPlaying.track != nil else { return "IDLE" }
+        guard nowPlaying.activeSource != nil else { return "IDLE" }
         let source = nowPlaying.track?.sourceName.uppercased() ?? ""
         return (nowPlaying.isPlaying ? "PLAYING" : "PAUSED") + (source.isEmpty ? "" : " · \(source)")
     }
@@ -258,20 +258,51 @@ private struct EqualizerBars: View {
 
 private struct ProgressRow: View {
     let nowPlaying: NowPlaying
+    @State private var scrubbedPosition: Double?
+    @State private var scrubbedTrackKey: String?
 
     var body: some View {
+        let track = nowPlaying.track
+        let duration = track?.duration ?? 0
         TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !nowPlaying.isPlaying)) { context in
-            let position = nowPlaying.currentPosition(at: context.date)
-            let duration = nowPlaying.track?.duration ?? 0
+            let displayedPosition = scrubbedPosition ?? nowPlaying.currentPosition(at: context.date)
+            let position = duration > 0 ? min(displayedPosition, duration) : displayedPosition
             let fraction = duration > 0 ? position / duration : 0
             VStack(spacing: 6) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.22))
-                        Capsule().fill(Color.white).frame(width: max(4, geo.size.width * fraction))
+                if let track, nowPlaying.canSeek {
+                    Slider(value: Binding(
+                        get: { position },
+                        set: { value in
+                            if scrubbedTrackKey != nil {
+                                scrubbedPosition = value
+                            } else {
+                                nowPlaying.seek(to: value, trackKey: track.key)
+                            }
+                        }
+                    ), in: 0...duration) {
+                        Text("Playback position")
+                    } onEditingChanged: { editing in
+                        if editing {
+                            scrubbedTrackKey = track.key
+                        } else {
+                            if let key = scrubbedTrackKey, let value = scrubbedPosition {
+                                nowPlaying.seek(to: value, trackKey: key)
+                            }
+                            scrubbedPosition = nil
+                            scrubbedTrackKey = nil
+                        }
                     }
+                    .labelsHidden()
+                    .controlSize(.small)
+                } else {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.22))
+                            Capsule().fill(Color.white).frame(width: geo.size.width * fraction)
+                        }
+                    }
+                    .frame(height: 4)
                 }
-                .frame(height: 4)
                 HStack {
                     Text(Self.format(position))
                     Spacer()
@@ -279,6 +310,15 @@ private struct ProgressRow: View {
                 }
                 .font(.system(size: 10, weight: .medium).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.6))
+            }
+        }
+        .onChange(of: track?.key) {
+            scrubbedPosition = nil
+        }
+        .onChange(of: nowPlaying.canSeek) {
+            if !nowPlaying.canSeek {
+                scrubbedPosition = nil
+                scrubbedTrackKey = nil
             }
         }
     }
@@ -300,6 +340,7 @@ private struct TransportControls: View {
             TransportButton(symbol: "forward.fill", size: 15) { nowPlaying.nextTrack() }
             Spacer()
         }
+        .disabled(nowPlaying.activeSource == nil)
     }
 }
 

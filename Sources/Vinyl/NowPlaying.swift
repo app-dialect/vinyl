@@ -65,7 +65,8 @@ struct PlayerSnapshot {
     var source: PlayerSource
     var state: PlayState
     var track: Track?
-    var position: Double
+    var position: Double?
+    var rate: Double = 1
 }
 
 // MARK: - AppleScript bridge to one player
@@ -194,6 +195,8 @@ final class NowPlaying {
     private(set) var isPlaying = false
     private(set) var position: Double = 0
     private(set) var positionDate = Date()
+    private var playbackRate: Double = 1
+    private(set) var canSeek = false
     private(set) var artwork: Artwork = .placeholder
     /// Most recent first, including the current track.
     private(set) var history: [RecentTrack] = []
@@ -210,12 +213,12 @@ final class NowPlaying {
     @ObservationIgnored private var systemArtworkTrackKey: String?
     /// Track whose artwork is a high-resolution cover found in the iTunes catalog.
     @ObservationIgnored private var catalogArtworkTrackKey: String?
-    @ObservationIgnored private var sessionHasArtwork = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var playURLAttempts: [String: Date] = [:]
     /// Which artwork has already been written for each history file.
     @ObservationIgnored private var writtenHistoryArt: [String: UUID] = [:]
     @ObservationIgnored private let bridge = SystemNowPlayingBridge()
+    @ObservationIgnored private var systemUpdate: SystemNowPlayingBridge.Update?
 
     init(settings: AppSettings, restore: Bool = true) {
         self.settings = settings
@@ -240,7 +243,8 @@ final class NowPlaying {
 
     func currentPosition(at date: Date) -> Double {
         guard let track else { return 0 }
-        let pos = isPlaying ? position + date.timeIntervalSince(positionDate) : position
+        let timeSinceSample = max(0, date.timeIntervalSince(positionDate))
+        let pos = isPlaying ? position + timeSinceSample * playbackRate : position
         return track.duration > 0 ? min(max(pos, 0), track.duration) : max(pos, 0)
     }
 
@@ -294,6 +298,8 @@ final class NowPlaying {
     }
 
     private func sourceChanged() {
+        systemUpdate = nil
+        if canSeek { canSeek = false }
         if settings.source == .automatic {
             bridge.start()
         } else {
@@ -308,20 +314,25 @@ final class NowPlaying {
         guard usesSystemSession else { return }
         if permissionNeeded != nil { permissionNeeded = nil }
         guard update.active, !(update.title.isEmpty && update.artist.isEmpty) else {
+            systemUpdate = nil
             apply(nil)
             return
         }
         let title = Self.cleanTitle(update.title)
-        let id = [update.bundleID ?? "", title, update.artist, update.album].joined(separator: "|")
+        let sourceID = update.bundleID ?? String(update.pid)
+        let metadata = [sourceID, title, update.artist, update.album].joined(separator: "|")
+        let sameMetadata = systemUpdate?.pid == update.pid && track?.title == title
+            && track?.artist == update.artist && track?.album == update.album
+        let id = update.itemID.map { "\(sourceID)|item|\($0)" }
+            ?? (sameMetadata ? track?.id : nil) ?? metadata
         let track = Track(
             id: id, title: title, artist: update.artist, album: update.album,
             duration: max(0, update.duration), source: .system, appName: update.appName, bundleID: update.bundleID
         )
-        sessionHasArtwork = update.hasArtwork
-        apply(PlayerSnapshot(source: .system, state: update.playing ? .playing : .paused, track: track, position: max(0, update.elapsed)))
-        if let data = update.artwork, let image = NSImage(data: data) {
-            useSessionArtwork(image, for: track)
-        }
+        systemUpdate = update
+        let image = update.artwork.flatMap { NSImage(data: $0) }
+        apply(PlayerSnapshot(source: .system, state: update.playing ? .playing : .paused, track: track,
+                             position: update.elapsed, rate: update.rate), sessionImage: image)
         retryPlayURLIfMissing()
     }
 
@@ -358,7 +369,6 @@ final class NowPlaying {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled, let self, self.track?.key == key else { return }
             let haveSessionArt = self.systemArtworkTrackKey == key
-                || (self.sessionHasArtwork && !self.artwork.isPlaceholder)
             if haveSessionArt && self.artwork.pixelWidth >= 500 { return }
 
             let data = await Self.searchITunes(artist: track.artist, album: track.album, title: track.title)
@@ -366,7 +376,7 @@ final class NowPlaying {
             if let data, let image = NSImage(data: data) {
                 self.catalogArtworkTrackKey = key
                 self.setArtwork(Artwork(image: image), albumKey: track.albumKey)
-            } else if !haveSessionArt && !self.sessionHasArtwork {
+            } else if self.systemArtworkTrackKey != key {
                 self.setArtwork(.placeholder, albumKey: nil)
             }
         }
@@ -400,9 +410,11 @@ final class NowPlaying {
         apply(chosen)
     }
 
-    private func apply(_ chosen: PlayerSnapshot?) {
+    private func apply(_ chosen: PlayerSnapshot?, sessionImage: NSImage? = nil) {
         let now = Date()
         guard let chosen, let newTrack = chosen.track else {
+            if canSeek { canSeek = false }
+            if activeSource != nil { activeSource = nil }
             // Player quit or stopped: keep the last record on the platter, just stop it.
             if isPlaying {
                 position = currentPosition(at: now)
@@ -418,18 +430,39 @@ final class NowPlaying {
 
         let trackChanged = track?.key != newTrack.key
         let stateChanged = isPlaying != nowPlaying
-        let drift = abs(currentPosition(at: now) - chosen.position)
-        if trackChanged || stateChanged || drift > 1.25 {
-            position = chosen.position
+        let current = currentPosition(at: now)
+        let sample = chosen.position.map { max(0, $0) }
+        let drift = sample.map { abs(current - $0) } ?? 0
+        let threshold: Double
+        if !nowPlaying {
+            threshold = 0.001
+        } else {
+            threshold = chosen.source == .system ? 0.35 : 1.25
+        }
+        if trackChanged || stateChanged || playbackRate != chosen.rate || drift > threshold {
+            position = sample ?? (trackChanged ? 0 : current)
             positionDate = now
         }
+        if playbackRate != chosen.rate { playbackRate = chosen.rate }
         if stateChanged { isPlaying = nowPlaying }
+        let seekAvailable = newTrack.duration > 0 && sample != nil
+            && (chosen.source != .system || (systemUpdate?.pid ?? 0) > 0)
+        if canSeek != seekAvailable { canSeek = seekAvailable }
 
         if trackChanged {
             track = newTrack
             // Consecutive tracks from the same album keep the art already on the desk.
             // (System sessions always re-check: videos from one channel share an "album".)
-            if newTrack.source == .system || newTrack.albumKey != artworkAlbumKey || artwork.isPlaceholder {
+            if newTrack.source == .system {
+                systemArtworkTrackKey = nil
+                catalogArtworkTrackKey = nil
+                if let sessionImage {
+                    useSessionArtwork(sessionImage, for: newTrack)
+                } else {
+                    setArtwork(.placeholder, albumKey: nil)
+                }
+                loadArtwork(for: newTrack)
+            } else if newTrack.albumKey != artworkAlbumKey || artwork.isPlaceholder {
                 loadArtwork(for: newTrack)
             }
             recordInHistory(newTrack)
@@ -439,6 +472,7 @@ final class NowPlaying {
             track = newTrack
             if artArrived && artwork.isPlaceholder { loadArtwork(for: newTrack) }
         }
+        if !trackChanged, let sessionImage { useSessionArtwork(sessionImage, for: newTrack) }
     }
 
     // MARK: Transport
@@ -452,9 +486,22 @@ final class NowPlaying {
     func nextTrack() { command("next track", .nextTrack) }
     func previousTrack() { command("previous track", .previousTrack) }
 
+    func seek(to seconds: Double, trackKey: String) {
+        guard canSeek, let track, track.key == trackKey, seconds.isFinite else { return }
+        let target = min(max(seconds, 0), track.duration)
+        if usesSystemSession {
+            if let systemUpdate { bridge.send(.seek, in: systemUpdate, position: target) }
+            return
+        }
+        guard let player = players[track.source], player.isRunning,
+              (try? player.snapshot())?.track?.key == trackKey else { return }
+        player.send("set player position to \(target)")
+        refresh()
+    }
+
     private func command(_ verb: String, _ systemCommand: SystemNowPlayingBridge.Command) {
         if usesSystemSession {
-            bridge.send(systemCommand)
+            if let systemUpdate { bridge.send(systemCommand, in: systemUpdate) }
             return
         }
         guard let player = controllablePlayer else { return }
@@ -508,7 +555,10 @@ final class NowPlaying {
            first.track.bundleID == track.bundleID {
             history.removeFirst()
         }
-        history.removeAll { $0.id == track.key || ($0.track.title == track.title && $0.track.bundleID == track.bundleID) }
+        let legacyID = [track.bundleID ?? "", track.title, track.artist, track.album].joined(separator: "|")
+        history.removeAll { item in
+            item.id == track.key || (track.source == .system && item.track.source == .system && item.track.id == legacyID)
+        }
         // Same album as what's on the desk: the cover is already right.
         let art = track.albumKey == artworkAlbumKey && !artwork.isPlaceholder ? artwork : nil
         history.insert(RecentTrack(track: track, artwork: art, playURL: directPlayURL(for: track), playedAt: Date()), at: 0)

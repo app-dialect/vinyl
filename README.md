@@ -39,6 +39,7 @@ Press play anywhere on your Mac, and a few seconds later:
 - and the songs you just heard **stack up beside the turntable**. Click the pile to play one again.
 
 Pause, and the platter slowly coasts to a stop. Hit play, and it spins back up.
+The menu bar timeline follows the player's position and playback speed. Drag it to seek when the player provides a duration and accepts position changes.
 
 <div align="center">
 <img src="docs/images/spin.gif" width="460" alt="Animated: the record spinning on the turntable">
