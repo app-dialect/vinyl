@@ -55,7 +55,7 @@ Pause, and the platter slowly coasts to a stop. Hit play, and it spins back up.
 
 - 🎧 **Works with what you actually use.** YouTube Music and YouTube in Chrome, Safari, Arc, Brave or Edge, plus Spotify, Apple Music, and anything else that shows up in Control Center's Now Playing.
 - 💿 **It's alive, not a static picture.** The record spins, the arm tracks the song, and the scene fades between tracks.
-- 🗂 **A pile of your last 5 songs.** Hover to lift it, click to see them, click one to play it again (in the same YouTube Music tab, or in Spotify / Apple Music).
+- 🗂 **A stack with the current cover on top.** Hover to lift it, then click to see your last five songs and play one again (in the same YouTube Music tab, or in Spotify / Apple Music).
 - 🖼 **Sharp art, even from the browser.** Browsers only hand over tiny thumbnails, so Vinyl finds a full-resolution cover when the artist matches.
 - 🪶 **Light on your Mac.** It uses no CPU while paused or when the desktop is covered, and about 6–8% of one core while a record spins (on our Apple Silicon test Mac).
 - 🔒 **Private by design.** No account, no analytics, no tracking. Nothing about your listening leaves your Mac except the cover lookups described [below](#privacy).

@@ -78,7 +78,7 @@ struct RoomScene: View {
                 .position(L.p(858, 76))
             LampView(night: night).equatable()
                 .position(L.p(1258, 389))
-            RecordPile(recent: nowPlaying.recentTracks, fallback: art, hovered: stackHovered)
+            RecordPile(recent: nowPlaying.recentTracks, currentArtwork: art, hovered: stackHovered)
                 .position(L.p(RecordPile.stageCenter.x, RecordPile.stageCenter.y))
             TurntableRig(g: .room, nowPlaying: nowPlaying, animate: animate)
                 .position(L.rig(.room, deckAt: 478, 473))
